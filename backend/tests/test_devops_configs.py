@@ -116,6 +116,8 @@ def test_deploy_script_supports_lock_image_version_metrics_and_summary():
     assert "cleanup_temp_docker_config" in deploy_sh
     assert "docker logout ghcr.io" in deploy_sh
     assert "FRESH_DB_PRECREATED" in deploy_sh
+    assert "FRONTEND_WORK_DIR" in deploy_sh
+    assert 'mkdir -p "$(dirname "$FRONTEND_DEST")"' not in deploy_sh
     assert '[ ! -s "$DATA_DIR/forge.db" ]' in deploy_sh
     assert 'if [ "$CONTAINER_SWAPPED" = true ] || [ "$NEW_CONTAINER_STARTED" = true ];' in deploy_sh
     assert "METRICS_CHECK_URL" in deploy_sh

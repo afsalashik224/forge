@@ -101,6 +101,8 @@ CONTAINER_SWAPPED=false
 DB_MIGRATED_THIS_RUN=false
 FRESH_DB_PRECREATED=false
 FRONTEND_SWAPPED=false
+FRONTEND_UPDATED=false
+FRONTEND_WORK_DIR=""
 FRONTEND_STAGING=""
 FRONTEND_BACKUP_DIR=""
 PRE_MIGRATION_BACKUP_PATH=""
@@ -189,12 +191,20 @@ cleanup_and_rollback() {
         rm -rf "$FRONTEND_STAGING" 2>/dev/null || true
     fi
 
-    # Restore previous frontend assets if swapped in this run
-    if [ "$FRONTEND_SWAPPED" = true ] && [ -n "$FRONTEND_BACKUP_DIR" ] && [ -d "$FRONTEND_BACKUP_DIR" ] && [ -n "$FRONTEND_DEST" ]; then
-        echo "Restoring previous frontend static assets to $FRONTEND_DEST..."
-        rm -rf "$FRONTEND_DEST" 2>/dev/null || true
-        mv "$FRONTEND_BACKUP_DIR" "$FRONTEND_DEST" 2>/dev/null || true
+    # Restore previous frontend assets in-place without touching parent directory (e.g. /var/www)
+    if [ "$FRONTEND_SWAPPED" = true ] && [ -n "$FRONTEND_BACKUP_DIR" ] && [ -d "$FRONTEND_BACKUP_DIR" ] && [ -n "$FRONTEND_DEST" ] && [ -d "$FRONTEND_DEST" ]; then
+        echo "Restoring previous frontend static assets in $FRONTEND_DEST..."
+        find "$FRONTEND_DEST" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+        cp -a "$FRONTEND_BACKUP_DIR/." "$FRONTEND_DEST/" 2>/dev/null || true
         FRONTEND_RELEASE_STATUS="rolled_back"
+    elif [ "$FRONTEND_UPDATED" = true ] && [ -n "$FRONTEND_DEST" ] && [ -d "$FRONTEND_DEST" ]; then
+        echo "Removing newly deployed frontend static assets from previously empty $FRONTEND_DEST..."
+        find "$FRONTEND_DEST" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+        FRONTEND_RELEASE_STATUS="rolled_back"
+    fi
+
+    if [ -n "$FRONTEND_WORK_DIR" ] && [ -d "$FRONTEND_WORK_DIR" ]; then
+        rm -rf "$FRONTEND_WORK_DIR" 2>/dev/null || true
     fi
 
     # If staging directory was left behind, clean it up
@@ -437,20 +447,37 @@ if [ -n "$FRONTEND_DEST" ]; then
         fi
     fi
 
-    FRONTEND_STAGING="${FRONTEND_DEST}.staging.$$"
-    FRONTEND_BACKUP_DIR="${FRONTEND_DEST}.previous.$$"
-    rm -rf "$FRONTEND_STAGING" "$FRONTEND_BACKUP_DIR" 2>/dev/null || true
-    mkdir -p "$(dirname "$FRONTEND_DEST")" "$FRONTEND_STAGING"
+    if [ ! -d "$FRONTEND_DEST" ]; then
+        mkdir -p "$FRONTEND_DEST"
+    fi
+    if [ ! -w "$FRONTEND_DEST" ]; then
+        echo "CRITICAL ERROR: Frontend destination '$FRONTEND_DEST' is not writable by $(id -un)!"
+        exit 1
+    fi
+
+    FRONTEND_WORK_DIR="$DATA_DIR/frontend_work.$$"
+    FRONTEND_STAGING="$FRONTEND_WORK_DIR/staging"
+    FRONTEND_BACKUP_DIR="$FRONTEND_WORK_DIR/previous"
+    rm -rf "$FRONTEND_WORK_DIR" 2>/dev/null || true
+    mkdir -p "$FRONTEND_STAGING" "$FRONTEND_BACKUP_DIR"
+
     cp -a "$RESOLVED_FRONTEND_SRC/." "$FRONTEND_STAGING/"
     if [ ! -f "$FRONTEND_STAGING/forge-release.json" ]; then
         printf '{"commit_sha":"%s","build_time":"%s"}\n' "$DEPLOY_COMMIT_SHA" "$DEPLOY_BUILD_TIME" > "$FRONTEND_STAGING/forge-release.json"
     fi
+    find "$FRONTEND_STAGING" -type d -exec chmod 755 {} + 2>/dev/null || true
+    find "$FRONTEND_STAGING" -type f -exec chmod 644 {} + 2>/dev/null || true
     chmod -R a+rX "$FRONTEND_STAGING" 2>/dev/null || true
-    if [ -d "$FRONTEND_DEST" ]; then
-        mv "$FRONTEND_DEST" "$FRONTEND_BACKUP_DIR"
+
+    if [ -n "$(ls -A "$FRONTEND_DEST" 2>/dev/null)" ]; then
+        cp -a "$FRONTEND_DEST/." "$FRONTEND_BACKUP_DIR/"
         FRONTEND_SWAPPED=true
     fi
-    mv "$FRONTEND_STAGING" "$FRONTEND_DEST"
+
+    FRONTEND_UPDATED=true
+    find "$FRONTEND_DEST" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    cp -a "$FRONTEND_STAGING/." "$FRONTEND_DEST/"
+    rm -rf "$FRONTEND_STAGING" 2>/dev/null || true
     FRONTEND_STAGING=""
     FRONTEND_RELEASE_STATUS="${FRONTEND_RELEASE:-$DEPLOY_COMMIT_SHA}"
     echo "Deployed frontend static assets ($FRONTEND_RELEASE_STATUS) to: $FRONTEND_DEST"
@@ -554,8 +581,8 @@ if docker ps -a --format '{{.Names}}' | grep -q "^${BACKUP_CONTAINER_NAME}$"; th
     echo "Removing previous container '${BACKUP_CONTAINER_NAME}'..."
     docker rm -f "$BACKUP_CONTAINER_NAME" 2>/dev/null || true
 fi
-if [ -n "$FRONTEND_BACKUP_DIR" ] && [ -d "$FRONTEND_BACKUP_DIR" ]; then
-    rm -rf "$FRONTEND_BACKUP_DIR" 2>/dev/null || true
+if [ -n "$FRONTEND_WORK_DIR" ] && [ -d "$FRONTEND_WORK_DIR" ]; then
+    rm -rf "$FRONTEND_WORK_DIR" 2>/dev/null || true
 fi
 
 emit_deploy_metrics 1 0

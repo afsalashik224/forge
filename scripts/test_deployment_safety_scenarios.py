@@ -714,6 +714,115 @@ passed = (
 )
 record("Test 21: Fresh-install DB stub cleanup & retry", passed, "0-byte DB stub removed on failed init; subsequent deploy initialized cleanly")
 
+# ------------------------------------------------------------------------------
+# Test 22: Frontend deploy & rollback under read-only /var/www parent (0o555)
+# ------------------------------------------------------------------------------
+print("\n--- Test 22: Frontend deploy & rollback with read-only parent directory ---")
+ro_parent = f"{TEST_DATA_DIR}/ro_www"
+ro_dest = f"{ro_parent}/forge"
+ro_src_v1 = f"{TEST_DATA_DIR}/ro_src_v1"
+ro_src_v2 = f"{TEST_DATA_DIR}/ro_src_v2"
+os.makedirs(f"{ro_src_v1}/assets/deep", exist_ok=True)
+os.makedirs(f"{ro_src_v2}/assets/deep", exist_ok=True)
+os.makedirs(ro_dest, exist_ok=True)
+with open(f"{ro_src_v1}/index.html", "w", encoding="utf-8") as fh:
+    fh.write("<html>nginx-v1</html>")
+with open(f"{ro_src_v1}/assets/app.js", "w", encoding="utf-8") as fh:
+    fh.write("console.log('v1');")
+with open(f"{ro_src_v1}/assets/deep/nested.js", "w", encoding="utf-8") as fh:
+    fh.write("export const v = 1;")
+with open(f"{ro_src_v1}/forge-release.json", "w", encoding="utf-8") as fh:
+    json.dump({"commit_sha": "rosha1"}, fh)
+
+with open(f"{ro_src_v2}/index.html", "w", encoding="utf-8") as fh:
+    fh.write("<html>nginx-v2</html>")
+with open(f"{ro_src_v2}/assets/app.js", "w", encoding="utf-8") as fh:
+    fh.write("console.log('v2');")
+with open(f"{ro_src_v2}/assets/deep/nested.js", "w", encoding="utf-8") as fh:
+    fh.write("export const v = 2;")
+with open(f"{ro_src_v2}/forge-release.json", "w", encoding="utf-8") as fh:
+    json.dump({"commit_sha": "rosha2"}, fh)
+
+dest_inode_before = os.stat(ro_dest).st_ino
+os.chmod(ro_dest, 0o755)
+os.chmod(ro_parent, 0o555)  # Simulate root:root 0755 /var/www non-writable by ubuntu
+
+try:
+    # 22a. Initially empty destination fails health check -> rolled back to empty
+    res_empty_fail = run_cmd(
+        f"{COMMON_ENV} && export FORGE_LEGACY_DB=/nonexistent/forge.db "
+        f"&& export FORGE_COMMIT_SHA=rosha1 "
+        f"&& export FORGE_FRONTEND_SRC={ro_src_v1} "
+        f"&& export FORGE_FRONTEND_DEST={ro_dest} "
+        f"&& export FORGE_HEALTH_CHECK_URL='http://127.0.0.1:59999/health' "
+        f"&& cd {BASE_DIR} && bash scripts/deploy.sh"
+    )
+    empty_restored = os.listdir(ro_dest) == []
+
+    # 22b. Successful frontend deploy under non-writable parent
+    res_v1 = run_cmd(
+        f"{COMMON_ENV} && export FORGE_LEGACY_DB=/nonexistent/forge.db "
+        f"&& export FORGE_COMMIT_SHA=rosha1 "
+        f"&& export FORGE_FRONTEND_SRC={ro_src_v1} "
+        f"&& export FORGE_FRONTEND_DEST={ro_dest} "
+        f"&& cd {BASE_DIR} && bash scripts/deploy.sh"
+    )
+    time.sleep(1)
+    dest_inode_after = os.stat(ro_dest).st_ino
+    file_mode = oct(os.stat(f"{ro_dest}/index.html").st_mode & 0o777)
+    dir_mode = oct(os.stat(f"{ro_dest}/assets/deep").st_mode & 0o777)
+    nested_mode = oct(os.stat(f"{ro_dest}/assets/deep/nested.js").st_mode & 0o777)
+    v1_html = open(f"{ro_dest}/index.html", "r", encoding="utf-8").read()
+
+    # 22c. Failed v2 deployment rolls back nested frontend & backend in-place under read-only parent
+    res_v2_fail = run_cmd(
+        f"{COMMON_ENV} && export FORGE_LEGACY_DB=/nonexistent/forge.db "
+        f"&& export FORGE_COMMIT_SHA=rosha2 "
+        f"&& export FORGE_FRONTEND_SRC={ro_src_v2} "
+        f"&& export FORGE_FRONTEND_DEST={ro_dest} "
+        f"&& export FORGE_HEALTH_CHECK_URL='http://127.0.0.1:59999/health' "
+        f"&& cd {BASE_DIR} && bash scripts/deploy.sh"
+    )
+    time.sleep(1)
+    restored_html = open(f"{ro_dest}/index.html", "r", encoding="utf-8").read()
+    restored_js = open(f"{ro_dest}/assets/app.js", "r", encoding="utf-8").read()
+    restored_nested = open(f"{ro_dest}/assets/deep/nested.js", "r", encoding="utf-8").read()
+    _, h_ro = http_get(f"http://127.0.0.1:{PORT}/health")
+
+    # 22d. Non-writable target directory fails cleanly before changing container
+    os.chmod(ro_dest, 0o555)
+    res_unwritable = run_cmd(
+        f"{COMMON_ENV} && export FORGE_LEGACY_DB=/nonexistent/forge.db "
+        f"&& export FORGE_COMMIT_SHA=rosha2 "
+        f"&& export FORGE_FRONTEND_SRC={ro_src_v2} "
+        f"&& export FORGE_FRONTEND_DEST={ro_dest} "
+        f"&& cd {BASE_DIR} && bash scripts/deploy.sh"
+    )
+    os.chmod(ro_dest, 0o755)
+
+    passed = (
+        res_empty_fail.returncode != 0
+        and empty_restored
+        and res_v1.returncode == 0
+        and dest_inode_before == dest_inode_after
+        and file_mode == "0o644"
+        and dir_mode == "0o755"
+        and nested_mode == "0o644"
+        and v1_html == "<html>nginx-v1</html>"
+        and os.listdir(ro_parent) == ["forge"]
+        and res_v2_fail.returncode != 0
+        and restored_html == "<html>nginx-v1</html>"
+        and restored_js == "console.log('v1');"
+        and restored_nested == "export const v = 1;"
+        and h_ro.get("commit_sha") == "rosha1"
+        and res_unwritable.returncode != 0
+        and "is not writable" in res_unwritable.stdout
+    )
+    record("Test 22: Read-only parent frontend deploy & rollback", passed, "Empty/nested in-place deploy & rollback succeeded under 0o555 parent; inode & 0o644/0o755 perms preserved")
+finally:
+    os.chmod(ro_parent, 0o755)
+    os.chmod(ro_dest, 0o755)
+
 # Final Cleanup
 cleanup()
 
