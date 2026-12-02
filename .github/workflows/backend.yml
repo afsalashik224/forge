@@ -278,9 +278,8 @@ jobs:
             git cat-file -e "${FORGE_COMMIT_SHA}^{commit}"
             git checkout -B main "$FORGE_COMMIT_SHA"
             test "$(git rev-parse HEAD)" = "$FORGE_COMMIT_SHA"
-            chmod +x scripts/deploy.sh
             export FORGE_FRONTEND_SRC="$HOME/forge/releases/frontend-${FORGE_COMMIT_SHA}"
-            ./scripts/deploy.sh
+            bash ./scripts/deploy.sh
             rm -rf "$FORGE_FRONTEND_SRC"
 
       - name: Publish Deployment Step Summary
