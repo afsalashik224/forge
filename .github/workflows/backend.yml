@@ -242,7 +242,7 @@ jobs:
           test "$ACTUAL_SHA" = "${{ github.sha }}"
 
       - name: Transfer Frontend Bundle to EC2 Staging
-        uses: appleboy/scp-action@v1.2.0
+        uses: appleboy/scp-action@v1.0.0
         with:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USERNAME }}

@@ -134,7 +134,7 @@ def test_ci_cd_workflow_gates_publish_and_deploy_to_main_only():
     assert "forge-frontend-dist" in workflow
     assert "forge-release.json" in workflow
     assert "actions/download-artifact@v4" in workflow
-    assert "appleboy/scp-action@v1.2.0" in workflow
+    assert "appleboy/scp-action@v1.0.0" in workflow
     assert "GHCR_READ_TOKEN" in workflow
     assert "GITHUB_STEP_SUMMARY" in workflow
     assert "cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}" in workflow
