@@ -1,0 +1,25 @@
+aws_region  = "ap-south-1"
+environment = "production"
+
+# Existing VPC, subnet, and security group name where the Forge EC2 node resides
+vpc_id              = "vpc-0123456789abcdef0"
+subnet_id           = "subnet-0123456789abcdef0"
+security_group_name = "forge-existing-sg-name"
+
+# Existing Ubuntu LTS AMI (ignored during updates on adopted EC2 instances)
+ami_id        = "ami-0abcdef1234567890"
+instance_type = "t3.small"
+key_name      = "forge-ec2-deploy-key"
+
+# Security boundary: restrict SSH to your admin IP / bastion CIDR (avoid 0.0.0.0/0 in production)
+allowed_ssh_cidrs = ["203.0.113.10/32"]
+allowed_web_cidrs = ["0.0.0.0/0"]
+
+# Restrict Grafana/Prometheus external ingress (keep local SSH tunneling by default)
+monitoring_cidrs = ["127.0.0.1/32"]
+
+enable_eip            = true
+enable_iam_profile    = false
+root_volume_size_gb   = 20
+root_volume_type      = "gp3"
+root_volume_encrypted = true

@@ -1,0 +1,120 @@
+groups:
+  - name: forge-application-alerts
+    rules:
+      - alert: ForgeAppDown
+        expr: up{job="forge-backend"} == 0 or forge_app_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: forge-backend
+        annotations:
+          summary: "Forge backend application is down"
+          description: "Prometheus cannot scrape forge-backend /metrics or forge_app_up == 0 for > 1 minute."
+
+      - alert: ForgeDbUnreachable
+        expr: forge_db_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: forge-backend
+        annotations:
+          summary: "Forge SQLite database connectivity failure"
+          description: "forge_db_up reported 0 for > 1 minute."
+
+      - alert: ForgeHighHttp5xxRate
+        expr: |
+          (
+            sum(rate(forge_http_requests_total{status_code=~"5.."}[5m]))
+            /
+            clamp_min(sum(rate(forge_http_requests_total[5m])), 0.001)
+          ) > 0.05
+          and sum(rate(forge_http_requests_total[5m])) > 0.01
+        for: 3m
+        labels:
+          severity: warning
+          service: forge-backend
+        annotations:
+          summary: "Forge HTTP 5xx error rate above 5%"
+          description: "More than 5% of Forge HTTP responses returned 5xx over the last 5 minutes."
+
+      - alert: ForgeHighLatencyP95
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(forge_http_request_duration_seconds_bucket[5m]))
+          ) > 1.0
+        for: 5m
+        labels:
+          severity: warning
+          service: forge-backend
+        annotations:
+          summary: "Forge p95 HTTP latency exceeded 1s"
+          description: "Forge backend 95th-percentile request latency is above 1.0s over 5 minutes."
+
+  - name: forge-infrastructure-alerts
+    rules:
+      # Triggers when container working set exceeds 85% of configured Docker --memory limit.
+      # scripts/deploy.sh sets --memory 512m by default (FORGE_MEMORY_LIMIT) so limit_bytes > 0.
+      - alert: ForgeContainerHighMemory
+        expr: |
+          (
+            container_memory_working_set_bytes{name=~".*forge.*"}
+            /
+            clamp_min(container_spec_memory_limit_bytes{name=~".*forge.*"}, 1)
+          ) > 0.85
+          and container_spec_memory_limit_bytes{name=~".*forge.*"} > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: forge-container
+        annotations:
+          summary: "Forge container memory usage above 85% of container limit"
+          description: "Working set memory exceeded 85% of the configured Docker memory limit for 5 minutes."
+
+      # rate(container_cpu_usage_seconds_total[5m]) reports CPU cores consumed:
+      # 1.50 = 75% total CPU on a 2-vCPU EC2 instance (t3.small). Lower to 0.85 on 1-vCPU hosts.
+      - alert: ForgeContainerHighCpu
+        expr: rate(container_cpu_usage_seconds_total{name=~".*forge.*"}[5m]) > 1.50
+        for: 5m
+        labels:
+          severity: warning
+          service: forge-container
+        annotations:
+          summary: "Forge container CPU usage sustained above 1.50 cores (75% on t3.small)"
+          description: "Forge container CPU utilization exceeded 1.50 vCPU cores over 5 minutes."
+
+      - alert: ForgeContainerFrequentRestarts
+        expr: changes(container_start_time_seconds{name=~".*forge.*"}[15m]) >= 3
+        for: 1m
+        labels:
+          severity: critical
+          service: forge-container
+        annotations:
+          summary: "Forge container restarted repeatedly"
+          description: "Forge container start timestamp changed >= 3 times within 15 minutes."
+
+      # Scoped to the primary EC2 root filesystem (mountpoint="/") to prevent small /boot partition false positives.
+      - alert: ForgeLowDiskSpace
+        expr: |
+          (
+            node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"}
+            /
+            clamp_min(node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay|squashfs"}, 1)
+          ) < 0.15
+        for: 10m
+        labels:
+          severity: warning
+          service: ec2-host
+        annotations:
+          summary: "Host root filesystem free space below 15%"
+          description: "EC2 root filesystem (/) available disk space dropped below 15%."
+
+      - alert: ForgeLastDeploymentFailed
+        expr: forge_deployment_status == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: forge-deploy
+        annotations:
+          summary: "Most recent Forge deployment failed or triggered rollback"
+          description: "node-exporter textfile metric forge_deployment_status == 0."

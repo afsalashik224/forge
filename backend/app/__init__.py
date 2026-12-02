@@ -1,4 +1,7 @@
+import os
+
 from flask import Flask, jsonify
+from sqlalchemy import text
 
 from app.database.db import db
 from app.config.settings import Settings
@@ -8,6 +11,7 @@ from app.api.repository_api import repository_api
 from app.api.graph_api import graph_api
 from app.api.progress_api import progress_api
 from app.api.compass_api import compass_api
+from app.observability.metrics import init_metrics
 
 
 def create_app(test_config=None):
@@ -28,14 +32,24 @@ def create_app(test_config=None):
     app.register_blueprint(compass_api)
 
     db.init_app(app)
+    init_metrics(app)
 
     @app.get("/health")
     def health():
+        db_status = "connected"
+        try:
+            db.session.execute(text("SELECT 1"))
+        except Exception:
+            db_status = "unreachable"
+
         return {
             "application": Settings.APP_NAME,
             "version": Settings.APP_VERSION,
             "environment": Settings.ENVIRONMENT,
-            "status": "healthy",
+            "commit_sha": app.config.get("COMMIT_SHA", os.getenv("FORGE_COMMIT_SHA", Settings.COMMIT_SHA)),
+            "build_time": app.config.get("BUILD_TIME", os.getenv("FORGE_BUILD_TIME", Settings.BUILD_TIME)),
+            "database": db_status,
+            "status": "healthy" if db_status == "connected" else "degraded",
         }
 
     @app.errorhandler(400)

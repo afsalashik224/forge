@@ -1,0 +1,88 @@
+name: forge-local-observability
+
+services:
+  forge-backend:
+    build:
+      context: ../backend
+      args:
+        FORGE_COMMIT_SHA: ${FORGE_COMMIT_SHA:-local-dev}
+        FORGE_BUILD_TIME: ${FORGE_BUILD_TIME:-local}
+    image: forge-backend:local-dev
+    container_name: forge-local-backend
+    ports:
+      - "127.0.0.1:5055:5000"
+    environment:
+      DATABASE_URL: sqlite:////app/instance/forge.db
+      SECRET_KEY: local-compose-dev-key
+      FORGE_COMMIT_SHA: ${FORGE_COMMIT_SHA:-local-dev}
+      FORGE_BUILD_TIME: ${FORGE_BUILD_TIME:-local}
+      ENVIRONMENT: local
+    volumes:
+      - forge_local_data:/app/instance
+    command: >
+      sh -c "python -c 'from app import create_app; from app.database.db import db; app = create_app(); app.app_context().push(); db.create_all()' &&
+      gunicorn --config gunicorn.conf.py app.app:app"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    container_name: forge-local-prometheus
+    ports:
+      - "127.0.0.1:9095:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/forge-alerts.yml:/etc/prometheus/forge-alerts.yml:ro
+    depends_on:
+      - forge-backend
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: forge-local-cadvisor
+    ports:
+      - "127.0.0.1:8085:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    read_only: true
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: forge-local-node-exporter
+    ports:
+      - "127.0.0.1:9105:9100"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+      - forge_local_textfile:/textfile:ro
+    command:
+      - "--path.procfs=/host/proc"
+      - "--path.sysfs=/host/sys"
+      - "--path.rootfs=/rootfs"
+      - "--collector.textfile.directory=/textfile"
+
+  grafana:
+    image: grafana/grafana:11.2.2
+    container_name: forge-local-grafana
+    ports:
+      - "127.0.0.1:3005:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-forge-local-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+
+volumes:
+  forge_local_data:
+  forge_local_textfile:

@@ -241,10 +241,14 @@ curl http://localhost/api/concepts/
 
 ## DevOps
 
-- Dockerized backend
-- Nginx reverse proxy
-- AWS EC2 deployment
-- GitHub Actions CI/CD pipeline
+- Multi-stage GitHub Actions CI/CD (`.github/workflows/backend.yml`) across backend, frontend, Terraform, and deployment safety checks
+- Versioned Docker image publishing to GitHub Container Registry (`ghcr.io`, commit SHA + `latest` tags)
+- Modular AWS EC2 Infrastructure as Code (`infrastructure/terraform/`)
+- Hardened Nginx reverse proxy (`infrastructure/nginx/forge.conf`, blocking public `/metrics`)
+- Automated host-side SQLite migrations, deployment locking (`flock`), and container/DB/frontend rollback (`scripts/deploy.sh`)
+- Prometheus (`prometheus-client`), cAdvisor, Node Exporter, Alerting Rules, and Grafana Dashboards (`monitoring/`)
+
+Full DevOps details and operational runbook: [docs/DEVOPS_ARCHITECTURE.md](docs/DEVOPS_ARCHITECTURE.md)
 
 ---
 
@@ -254,15 +258,15 @@ Forge follows a layered architecture that separates presentation, business logic
 
 <div align="center">
 
-<a href="docs/architecture-diagram.png">
-    <img src="docs/architecture-diagram.png"
-         alt="Forge Architecture Diagram"
+<a href="docs/devops-architecture-diagram.png">
+    <img src="docs/devops-architecture-diagram.png"
+         alt="Forge End-to-End DevOps Architecture Diagram"
          width="90%">
 </a>
 
 <br>
 
-<sub><b>Figure:</b> High-level architecture of Forge v1.0</sub>
+<sub><b>Figure:</b> End-to-End DevOps &amp; Observability Architecture of Forge</sub>
 
 </div>
 

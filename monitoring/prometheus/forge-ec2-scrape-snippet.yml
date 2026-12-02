@@ -1,0 +1,25 @@
+# Merge this scrape job and rule_files entry into your existing EC2 Prometheus config
+# without running a second Prometheus server.
+#
+# Prerequisites on EC2:
+#   1. Deploy Forge attached to Prometheus's Docker network via FORGE_DOCKER_NETWORK=<prom_network>
+#      (while Forge continues binding port 5000 only to host 127.0.0.1 for Nginx).
+#   2. Copy/reference monitoring/prometheus/forge-alerts.yml in rule_files:
+#        rule_files:
+#          - /home/ubuntu/forge/monitoring/prometheus/forge-alerts.yml
+#   3. Ensure node-exporter mounts a host textfile collector directory matching FORGE_TEXTFILE_DIR
+#      so ForgeLastDeploymentFailed (forge_deployment_status == 0) is scraped.
+
+scrape_configs:
+  - job_name: "forge-backend"
+    metrics_path: /metrics
+    scrape_interval: 15s
+    # Container DNS resolution works across FORGE_DOCKER_NETWORK without exposing :5000 publicly.
+    static_configs:
+      - targets: ["forge:5000"]
+        labels:
+          service: "forge-backend"
+          environment: "production"
+    # Uncomment if METRICS_TOKEN is configured in backend/.env:
+    # authorization:
+    #   credentials: "<METRICS_TOKEN>"

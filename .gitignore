@@ -32,3 +32,17 @@ frontend/dist
 #Vite
 node_modules/
 dist/
+
+# Terraform & Infrastructure
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan
+tfplan
+crash.log
+
+# Deployment locks & runtime artifacts
+.deploy.lock
+forge_prom_multiproc/
